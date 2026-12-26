@@ -184,49 +184,49 @@ jobs:
           DOCKER_TAG: "${{ needs.build.outputs.docker_tag }}"
         run: make container.push
 
-  deploy:
-    if: github.ref_name == 'master'
-    name: Deploy to production
-    runs-on: ubuntu-26.04
-    needs:
-      - release
-    environment: production
+  # deploy:
+  #   if: github.ref_name == 'master'
+  #   name: Deploy to production
+  #   runs-on: ubuntu-26.04
+  #   needs:
+  #     - release
+  #   environment: production
 
-    steps:
-      - name: Connect to Tailscale
-        uses: tailscale/github-action@v3
-        with:
-          authkey: ${{ secrets.TAILSCALE_AUTHKEY }}
+  #   steps:
+  #     - name: Connect to Tailscale
+  #       uses: tailscale/github-action@v3
+  #       with:
+  #         authkey: ${{ secrets.TAILSCALE_AUTHKEY }}
 
-      - name: Check SSH connectivity
-        env:
-          PROD_HOST: ${{ secrets.PROD_HOST }}
-          PROD_PORT: ${{ secrets.PROD_PORT }}
-        run: |
-          python3 - <<'PY'
-          import os
-          import socket
-          import sys
+  #     - name: Check SSH connectivity
+  #       env:
+  #         PROD_HOST: ${{ secrets.PROD_HOST }}
+  #         PROD_PORT: ${{ secrets.PROD_PORT }}
+  #       run: |
+  #         python3 - <<'PY'
+  #         import os
+  #         import socket
+  #         import sys
 
-          try:
-              with socket.create_connection(
-                  (os.environ["PROD_HOST"], int(os.environ["PROD_PORT"])),
-                  timeout=10,
-              ):
-                  print("TCP preflight succeeded")
-          except (OSError, ValueError) as error:
-              print(f"::error::TCP preflight failed ({type(error).__name__})")
-              sys.exit(1)
-          PY
+  #         try:
+  #             with socket.create_connection(
+  #                 (os.environ["PROD_HOST"], int(os.environ["PROD_PORT"])),
+  #                 timeout=10,
+  #             ):
+  #                 print("TCP preflight succeeded")
+  #         except (OSError, ValueError) as error:
+  #             print(f"::error::TCP preflight failed ({type(error).__name__})")
+  #             sys.exit(1)
+  #         PY
 
-      - name: Deploy via SSH
-        uses: appleboy/ssh-action@v1.2.0
-        with:
-          host: "${{ secrets.PROD_HOST }}"
-          username: "${{ secrets.PROD_USER }}"
-          key: "${{ secrets.PROD_SSH_KEY }}"
-          port: "${{ secrets.PROD_PORT }}"
-          script: |
-            cd ~/yase/
-            docker compose pull core
-            docker compose up -d --force-recreate core
+  #     - name: Deploy via SSH
+  #       uses: appleboy/ssh-action@v1.2.0
+  #       with:
+  #         host: "${{ secrets.PROD_HOST }}"
+  #         username: "${{ secrets.PROD_USER }}"
+  #         key: "${{ secrets.PROD_SSH_KEY }}"
+  #         port: "${{ secrets.PROD_PORT }}"
+  #         script: |
+  #           cd ~/yase/
+  #           docker compose pull core
+  #           docker compose up -d --force-recreate core

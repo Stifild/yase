@@ -28,6 +28,14 @@ import {
 import { Plugin } from "../Plugin.ts";
 import { appendAnswerElement } from "../util/appendAnswerElement.ts";
 import { getElement } from "../util/getElement.ts";
+import { bodyWidget } from "./widgets/bodyWidget.ts";
+import { financeWidget } from "./widgets/financeWidget.ts";
+import { detectWidgetIntent, type WidgetIntent } from "./widgets/intents.ts";
+
+type Prepared = {
+  text?: string;
+  widget?: WidgetIntent;
+};
 
 /**
  * Parses and solves mathematical expressions. Can do basic arithmetic and
@@ -75,24 +83,37 @@ export default class Calculator extends Plugin {
     ...subtractDependencies
   });
 
-  protected async run(): Promise<string | undefined> {
+  protected async run(): Promise<Prepared | undefined> {
     const searchInput = getElement<HTMLInputElement>("q");
+
+    const intent = detectWidgetIntent(searchInput.value);
+    if (intent) return { widget: intent };
 
     try {
       const node = Calculator.math.parse(searchInput.value);
       const value = node.evaluate();
       if (typeof value !== "number") {
-        return;
+        return undefined;
       }
 
-      return `${node.toString()} = ${value}`;
+      return { text: `${node.toString()} = ${value}` };
     } catch {
       // not a compatible math expression
-      return;
+      return undefined;
     }
   }
 
-  protected async post(result: string): Promise<void> {
-    appendAnswerElement(result);
+  protected async post(result: Prepared): Promise<void> {
+    if (result.text !== undefined) {
+      appendAnswerElement(result.text);
+      return;
+    }
+
+    if (result.widget) appendAnswerElement(Calculator.buildWidget(result.widget));
+  }
+
+  private static buildWidget(intent: WidgetIntent): HTMLElement {
+    if (intent === "bmi" || intent === "calories") return bodyWidget(intent);
+    return financeWidget();
   }
 }

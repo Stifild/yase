@@ -1,0 +1,10 @@
+<div class="answer-widget answer-tz" data-answer-widget="timezone" data-tz-zone="{{ answer.timezone }}" data-tz-name="{{ answer.timezone|replace('_', ' ') }}">
+  <output class="answer-widget-result answer-tz-result" aria-live="polite">{{ answer.text }}</output>
+  <div class="answer-widget-fields answer-tz-controls hide_if_nojs">
+    <label class="answer-widget-field">
+      <span class="answer-widget-label">{{ _('Shift, hours') }}</span>
+      <input class="answer-widget-range answer-tz-shift" type="range" min="-12" max="12" step="1" value="0">
+      <span class="answer-widget-range-value answer-tz-shift-value">0 h</span>
+    </label>
+  </div>
+</div>

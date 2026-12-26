@@ -22,6 +22,14 @@ template.
    :members:
    :show-inheritance:
 
+.. autoclass:: UnitConversionAnswer
+   :members:
+   :show-inheritance:
+
+.. autoclass:: TimeZoneAnswer
+   :members:
+   :show-inheritance:
+
 .. autoclass:: AnswerSet
    :members:
    :show-inheritance:
@@ -30,7 +38,7 @@ template.
 # pylint: disable=too-few-public-methods
 
 
-__all__ = ["AnswerSet", "Answer", "Translations", "WeatherAnswer"]
+__all__ = ["AnswerSet", "Answer", "Translations", "WeatherAnswer", "UnitConversionAnswer", "TimeZoneAnswer"]
 
 from flask_babel import gettext
 import msgspec
@@ -236,3 +244,79 @@ class WeatherAnswer(BaseAnswer, kw_only=True):
                https://developer.mozilla.org/en-US/docs/Web/URI/Reference/Schemes/data
             """
             return weather.symbol_url(self.condition)
+
+
+class UnitConversionAnswer(BaseAnswer, kw_only=True):
+    """Answer type for a unit conversion.  It holds the converted value plus the
+    linear definitions of the units in the same SI dimension, so a client can
+    render an interactive converter without duplicating the Wikidata tables.
+
+    The server renders a static fallback for clients without JavaScript."""
+
+    template: str = "answer/units.html"
+    """The template is located at :origin:`answer/units.html
+    <searx/templates/simple/answer/units.html>`"""
+
+    answer: str
+    """Human readable conversion result (e.g. ``6.2137119224 mi``)."""
+
+    value: float
+    """Value as typed in the query."""
+
+    source: str
+    """Symbol of the source unit."""
+
+    target: str
+    """Symbol of the target unit."""
+
+    result: float
+    """Converted value (``value`` in ``target`` units)."""
+
+    si_name: str
+    """SI dimension shared by ``source`` and ``target`` (e.g. ``Q11573``)."""
+
+    units: "list[UnitConversionAnswer.Unit]" = []
+    """Common unit symbols of the same SI dimension with their conversion to
+    the SI unit.  Each symbol of the list can be used as source or target."""
+
+    interactive: bool = True
+    """Whether the client can offer interactive inputs.  It is ``False`` when
+    the conversion of the source or target unit is not affine (e.g. Beaufort
+    steps) and the widget formula cannot be expressed with factors."""
+
+    class Unit(msgspec.Struct, kw_only=True):
+        """Linear definition of a unit relative to its SI unit:
+        ``si_value = value * factor + offset``."""
+
+        symbol: str
+        """Unit symbol (e.g. ``km``)."""
+
+        factor: float = 1.0
+        """Multiplier to the SI unit of the dimension."""
+
+        offset: float = 0.0
+        """Offset to the SI unit of the dimension (e.g. for temperatures)."""
+
+    def __hash__(self):
+        return hash((self.value, self.source, self.target, round(self.result, 9)))
+
+
+class TimeZoneAnswer(BaseAnswer, kw_only=True):
+    """Answer type for the current time in a time zone.  The client renders a
+    clock that can shift by hours using the IANA zone of the location."""
+
+    template: str = "answer/time_zone.html"
+    """The template is located at :origin:`answer/time_zone.html
+    <searx/templates/simple/answer/time_zone.html>`"""
+
+    timezone: str
+    """IANA time zone name (e.g. ``Europe/Berlin``)."""
+
+    text: str
+    """Human readable date and time in that zone."""
+
+    utc_offset_minutes: int = 0
+    """Offset from UTC in minutes, including the current DST shift."""
+
+    def __hash__(self):
+        return hash((self.timezone, self.text))

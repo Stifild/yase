@@ -3,6 +3,7 @@
 import "../../../node_modules/swiped-events/src/swiped-events.js";
 import { listen, mutable, settings } from "../toolkit.ts";
 import { assertElement } from "../util/assertElement.ts";
+import { attachAnswerWidgets } from "../plugin/widgets/attach.ts";
 
 let imgTimeoutID: number;
 const loadErrorSrc = `${settings.theme_static_path}/img/img_load_error.svg`;
@@ -199,3 +200,5 @@ window.addEventListener(
   },
   true
 );
+
+attachAnswerWidgets();

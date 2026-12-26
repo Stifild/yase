@@ -6,7 +6,7 @@ import typing as t
 import datetime
 
 from flask_babel import gettext
-from searx.result_types import EngineResults
+from searx.result_types import EngineResults, TimeZoneAnswer
 from searx.weather import DateTime, GeoLocation
 
 from . import Plugin, PluginInfo
@@ -60,9 +60,12 @@ class SXNGPlugin(Plugin):
         if geo:
             date_time = DateTime(datetime.datetime.now(tz=geo.zoneinfo))
             tz_name = geo.timezone.replace('_', ' ')
+            offset = date_time.datetime.utcoffset()
             results.add(
-                results.types.Answer(
-                    answer=(f"{tz_name}:" f" {date_time.l10n()} ({date_time.datetime.strftime('%Z')})")
+                TimeZoneAnswer(
+                    timezone=geo.timezone,
+                    text=(f"{tz_name}:" f" {date_time.l10n()} ({date_time.datetime.strftime('%Z')})"),
+                    utc_offset_minutes=int(offset.total_seconds() // 60) if offset else 0,
                 )
             )
 

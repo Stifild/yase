@@ -6,9 +6,10 @@ Coordinates`_
    https://en.wikibooks.org/wiki/SPARQL/WIKIDATA_Precision,_Units_and_Coordinates#Quantities
 """
 
-__all__ = ["convert_from_si", "convert_to_si", "symbol_to_si"]
+__all__ = ["convert_from_si", "convert_to_si", "family_symbols", "linear_conversion", "symbol_to_si"]
 
 import collections
+import typing
 
 from searx import data
 from searx.wikidata import send_wikidata_query
@@ -113,7 +114,7 @@ ALIAS_SYMBOLS = {
 
 
 SYMBOL_TO_SI = []
-UNITS_BY_SI_NAME: dict = {}
+UNITS_BY_SI_NAME: dict[str, dict[str, "UnitEntry"]] = {}
 
 
 def convert_from_si(si_name: str, symbol: str, value: float | int) -> float:
@@ -132,6 +133,66 @@ def convert_to_si(si_name: str, symbol: str, value: float | int) -> float:
     else:
         value = to_si(float(value))
     return value
+
+
+UnitEntry = tuple[typing.Any, ...]
+"""One item of :py:obj:`symbol_to_si` (tuple indices ``pos_*``)."""
+
+
+def _units_by_symbol() -> dict[str, list[UnitEntry]]:
+    """Catalog of :py:obj:`symbol_to_si` indexed by the spellings a user may
+    type.  A symbol can be a member of several SI dimensions, so every bucket
+    is a list of catalog entries (tuples, see :py:obj:`symbol_to_si`)."""
+    by_symbol = _SYMBOL_CATALOG.get("by_symbol")
+    if by_symbol is None:
+        buckets: dict[str, list[UnitEntry]] = collections.defaultdict(list)
+        for item in symbol_to_si():
+            buckets[item[pos_symbol]].append(item)
+        by_symbol = dict(buckets)
+        _SYMBOL_CATALOG["by_symbol"] = by_symbol
+    return by_symbol
+
+
+_SYMBOL_CATALOG: dict[str, dict[str, list[UnitEntry]]] = {}
+
+
+def linear_conversion(si_name: str, symbol: str) -> tuple[float, float] | None:
+    """Linear (affine) definition of a unit relative to its SI unit.
+
+    :return: a ``(factor, offset)`` pair so that ``si_value = value * factor +
+        offset``, or ``None`` when *symbol* is unknown in *si_name* or its
+        conversion is not affine (e.g. Beaufort is a step scale).
+    """
+    unit = units_by_si_name(si_name).get(symbol)
+    if unit is None:
+        return None
+
+    to_si = unit[pos_to_si]
+    if isinstance(to_si, (float, int)):
+        return float(to_si), 0.0
+
+    # callable (e.g. °C, °F): detect an affine map numerically
+    try:
+        at0 = float(to_si(0.0))
+        at1 = float(to_si(1.0))
+        at2 = float(to_si(2.0))
+    except Exception:  # pylint: disable=broad-exception-caught
+        return None
+    factor = at1 - at0
+    if abs((at2 - at1) - factor) > 1e-9 * max(1.0, abs(factor)):
+        return None
+    return factor, at0
+
+
+def family_symbols(si_name: str, symbols) -> list[str]:
+    """The subset of *symbols* that belongs to the SI dimension *si_name*, in
+    the given order (duplicates are kept as given)."""
+    by_symbol = _units_by_symbol()
+    result = []
+    for symbol in symbols:
+        if any(unit[pos_si_name] == si_name for unit in by_symbol.get(symbol, ())):
+            result.append(symbol)
+    return result
 
 
 def units_by_si_name(si_name):

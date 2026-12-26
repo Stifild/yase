@@ -15,9 +15,9 @@ import babel.numbers
 
 from flask_babel import gettext, get_locale
 
-from searx.wikidata_units import symbol_to_si
+from searx.wikidata_units import family_symbols, linear_conversion, symbol_to_si
 from searx.plugins import Plugin, PluginInfo
-from searx.result_types import EngineResults
+from searx.result_types import EngineResults, UnitConversionAnswer
 
 if typing.TYPE_CHECKING:
     from searx.search import SearchWithPlugins
@@ -62,9 +62,9 @@ class SXNGPlugin(Plugin):
             for keyword in CONVERT_KEYWORDS:
                 if query_part == keyword:
                     from_query, to_query = query.split(keyword, 1)
-                    target_val = _parse_text_and_convert(from_query.strip(), to_query.strip())
-                    if target_val:
-                        results.add(results.types.Answer(answer=target_val))
+                    answer = _parse_text_and_convert(from_query.strip(), to_query.strip())
+                    if answer:
+                        results.add(answer)
 
         return results
 
@@ -79,10 +79,59 @@ RE_MEASURE = r'''
 (?P<unit>\S+)           # unit of measure
 '''
 
+# Commonly used units of a SI dimension, shown in the interactive widget.
+COMMON_UNITS: dict[str, list[str]] = {
+    "Q11573": ["m", "km", "cm", "mm", "mi", "ft", "in", "yd", "au", "l.y.", "pc", "nm", "μm"],
+    "Q11570": ["kg", "g", "mg", "μg", "lb", "oz", "st", "ct", "T", "Mt", "kt"],
+    "Q11574": ["s", "ms", "min", "h", "d", "a", "y", "ns", "μs"],
+    "Q25517": [
+        "L",
+        "ml",
+        "μl",
+        "m³",
+        "cm³",
+        "gal (US)",
+        "gal (UK)",
+        "liq qt (US)",
+        "fl oz (US)",
+        "cup (US)",
+        "ft³",
+        "in³",
+    ],
+    "Q182429": ["km/h", "m/s", "mi/h", "kn", "fps", "m/min", "cm/s", "km/s"],
+    "Q25343": ["m²", "km²", "cm²", "ha", "acre", "ft²", "in²", "yd²", "mi²"],
+    "Q25269": ["J", "kJ", "cal", "kcal", "kWh", "W h", "eV", "BTU (IT)", "MJ", "GJ"],
+    "Q25236": ["W", "mW", "μW", "MW", "GW", "hp"],
+    "Q44395": ["Pa", "kPa", "hPa", "MPa", "bar", "atm", "Torr", "psi", "cm Hg", "mm H2O", "m H₂O"],
+    "Q39369": ["Hz", "kHz", "MHz", "GHz", "THz", "bpm"],
+    "Q11579": ["K", "°C", "°F", "°R"],
+}
+"""Unit symbols offered by the interactive converter, per SI dimension.  The
+value is only a starting list: the source and target from the query are always
+added when missing, and units without a linear definition are skipped."""
 
-def _parse_text_and_convert(from_query, to_query) -> str | None:
 
-    # pylint: disable=too-many-branches, too-many-locals
+def _family_units(si_name: str, source: str, target: str) -> list[UnitConversionAnswer.Unit]:
+    """Units of the dimension *si_name* with their linear SI definition."""
+    symbols = family_symbols(si_name, [*COMMON_UNITS.get(si_name, ()), source, target])
+    symbols = list(dict.fromkeys(symbols))  # drop duplicates, keep order
+    for symbol in (source, target):
+        if symbol and symbol not in symbols:
+            symbols.append(symbol)
+
+    units = []
+    for symbol in symbols:
+        linear = linear_conversion(si_name, symbol)
+        if linear is None:
+            continue
+        factor, offset = linear
+        units.append(UnitConversionAnswer.Unit(symbol=symbol, factor=factor, offset=offset))
+    return units
+
+
+def _parse_text_and_convert(from_query, to_query) -> UnitConversionAnswer | None:
+
+    # pylint: disable=too-many-branches,too-many-locals
 
     if not (from_query and to_query):
         return None
@@ -102,50 +151,67 @@ def _parse_text_and_convert(from_query, to_query) -> str | None:
     for symbol, si_name, from_si, to_si, orig_symbol in symbol_to_si():
 
         if symbol == measured.group('unit'):
-            source_list.append((si_name, to_si))
+            source_list.append((si_name, to_si, orig_symbol))
         if symbol == to_query:
             target_list.append((si_name, from_si, orig_symbol))
 
     if not (source_list and target_list):
         return None
 
-    source_to_si = target_from_si = target_symbol = None
+    source_to_si = target_from_si = source_symbol = target_symbol = si_name = None
 
     # second: find the right unit by comparing list of from-units with list of to-units
 
     for source in source_list:
         for target in target_list:
             if source[0] == target[0]:  # compare si_name
+                si_name = source[0]
                 source_to_si = source[1]
+                source_symbol = source[2]
                 target_from_si = target[1]
                 target_symbol = target[2]
 
-    if not (source_to_si and target_from_si):
+    if source_to_si is None or target_from_si is None or si_name is None:
+        return None
+    if source_symbol is None or target_symbol is None:
         return None
 
     _locale = get_locale() or 'en_US'
 
-    value = measured.group('sign') + measured.group('number') + (measured.group('E') or '')
-    value = babel.numbers.parse_decimal(value, locale=_locale)
+    raw_value = measured.group('sign') + measured.group('number') + (measured.group('E') or '')
+    number = babel.numbers.parse_decimal(raw_value, locale=_locale)
+    value = float(number)
 
     # convert value to SI unit
 
     if isinstance(source_to_si, (float, int)):
-        value = float(value) * source_to_si
+        si_value = value * source_to_si
     else:
-        value = source_to_si(float(value))
+        si_value = source_to_si(value)
 
     # convert value from SI unit to target unit
 
     if isinstance(target_from_si, (float, int)):
-        value = float(value) * target_from_si
+        result = float(si_value) * target_from_si
     else:
-        value = target_from_si(float(value))
+        result = target_from_si(float(si_value))
 
     if measured.group('E'):
         # when incoming notation is scientific, outgoing notation is scientific
-        result = babel.numbers.format_scientific(value, locale=_locale)
+        result_text = babel.numbers.format_scientific(result, locale=_locale)
     else:
-        result = babel.numbers.format_decimal(value, locale=_locale, format='#,##0.##########;-#')
+        result_text = babel.numbers.format_decimal(result, locale=_locale, format='#,##0.##########;-#')
 
-    return f'{result} {target_symbol}'
+    units = _family_units(si_name, source_symbol, target_symbol)
+    selectable = {unit.symbol for unit in units}
+
+    return UnitConversionAnswer(
+        answer=f'{result_text} {target_symbol}',
+        value=value,
+        source=source_symbol,
+        target=target_symbol,
+        result=result,
+        si_name=si_name,
+        units=units,
+        interactive=source_symbol in selectable and target_symbol in selectable,
+    )

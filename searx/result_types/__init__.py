@@ -23,6 +23,8 @@ __all__ = [
     "Answer",
     "Translations",
     "WeatherAnswer",
+    "UnitConversionAnswer",
+    "TimeZoneAnswer",
     "Code",
     "Paper",
     "File",
@@ -35,7 +37,7 @@ import typing as t
 import abc
 
 from ._base import Result, MainResult, LegacyResult
-from .answer import AnswerSet, Answer, Translations, WeatherAnswer
+from .answer import AnswerSet, Answer, Translations, WeatherAnswer, UnitConversionAnswer, TimeZoneAnswer
 from .keyvalue import KeyValue
 from .code import Code
 from .paper import Paper
@@ -63,6 +65,8 @@ class ResultList(list[Result | LegacyResult], abc.ABC):
         Result = Result
         Translations = Translations
         WeatherAnswer = WeatherAnswer
+        UnitConversionAnswer = UnitConversionAnswer
+        TimeZoneAnswer = TimeZoneAnswer
 
         # for backward compatibility
         LegacyResult = LegacyResult

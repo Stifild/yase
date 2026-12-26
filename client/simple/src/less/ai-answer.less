@@ -282,6 +282,60 @@
     overflow-wrap: anywhere;
   }
 
+  // multi-chapter overview: `renderChapters` builds h2/p/ul nodes
+  .ai-answer-text.ai-answer-chapters {
+    white-space: normal;
+  }
+
+  .ai-answer-chapter-title {
+    margin: 0.9rem 0 0.35rem;
+    font-size: 1.1em;
+    line-height: 1.3;
+    scroll-margin-top: 1rem;
+
+    &:first-child {
+      margin-top: 0;
+    }
+  }
+
+  .ai-answer-chapter-text {
+    margin: 0 0 0.5rem;
+    line-height: 1.55;
+  }
+
+  .ai-answer-chapter-list {
+    margin: 0 0 0.5rem;
+    padding-left: 1.25rem;
+    line-height: 1.5;
+  }
+
+  .ai-answer-toc {
+    padding: 0.5rem 0.75rem;
+    border-left: 3px solid var(--color-result-border);
+
+    ol {
+      margin: 0;
+      padding-left: 1.2rem;
+      line-height: 1.5;
+    }
+
+    a {
+      text-decoration: underline;
+    }
+  }
+
+  .ai-answer-overview {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    font-size: 0.9em;
+    cursor: pointer;
+
+    &[hidden] {
+      display: none;
+    }
+  }
+
   // thin caret: steady while characters are being revealed, blinking while
   // waiting for the model
   .ai-answer-body[data-state="generating"] .ai-answer-text::after {
@@ -511,6 +565,10 @@
     .ai-answer-text {
       font-size: 1.05em;
       line-height: 1.6;
+    }
+
+    .ai-answer-toc {
+      font-size: 0.95em;
     }
 
     .ai-answer-sources {

@@ -4,10 +4,13 @@
 
 import { pipeline, TextStreamer } from "@huggingface/transformers";
 import type { Tier } from "./models.ts";
+import { buildSubQueryMessages, type ChatMessage } from "./prompt.ts";
 
-export type ChatMessage = { role: "system" | "user"; content: string };
+export type { ChatMessage };
 
-export type WorkerRequest = { type: "generate"; tier: Tier; messages: ChatMessage[] };
+export type WorkerRequest =
+  | { type: "generate"; tier: Tier; messages: ChatMessage[]; maxNewTokens?: number }
+  | { type: "subqueries"; tier: Tier; query: string };
 
 export type WorkerResponse =
   | { type: "progress"; loaded: number; total: number }
@@ -65,10 +68,10 @@ self.addEventListener("unhandledrejection", (event: PromiseRejectionEvent) => {
 });
 
 self.addEventListener("message", async (event: MessageEvent<WorkerRequest>) => {
-  const { tier, messages } = event.data;
+  const request = event.data;
 
   try {
-    const generator = await load(tier);
+    const generator = await load(request.tier);
     post({ type: "ready" });
 
     const streamer = new TextStreamer(generator.tokenizer, {
@@ -77,8 +80,12 @@ self.addEventListener("message", async (event: MessageEvent<WorkerRequest>) => {
       callback_function: (text: string) => post({ type: "token", text: text })
     });
 
+    const messages = request.type === "subqueries" ? buildSubQueryMessages(request.query) : request.messages;
+    // planning sub-queries is a short JSON list, the answer gets a larger budget
+    const maxNewTokens = request.type === "subqueries" ? 160 : (request.maxNewTokens ?? 300);
+
     await generator(messages, {
-      max_new_tokens: 300,
+      max_new_tokens: maxNewTokens,
       do_sample: false,
       // breaks degenerate loops ("Влияние ... [N]. Влияние ... [N+1]...")
       no_repeat_ngram_size: 8,

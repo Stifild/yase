@@ -12,7 +12,7 @@ Source: `yandex-fusion-research.md` (feasibility study)
 - **Fusion is built from YASE's own data and models**: internal JSON endpoint (`/search?format=json`), existing server answers, and the browser WebGPU model in `AiAnswer.ts`.
 - **Only the `simple` theme exists** (`client/simple`). All UI work goes through Vite + LESS.
 - **Generated assets are committed.** After any `client/simple/src/**` change run `./manage themes.all` and commit the rebuilt `searx/static/themes/simple/**` (51 files tracked, see recent "Theme: rebuild static assets" commits).
-- **Tiers are independent.** Tier 1 ships standalone; Tier 2 depends on `plans/ai-answer-eval.md` results; Tier 3 is optional/private-instance.
+- **Tiers are independent.** Tier 1 ships standalone; Tier 2 is gated on the `plans/ai-answer-eval.md` results (full tier passes, basic fails — see below); Tier 3 is optional/private-instance.
 
 ## 1. Tier 1 — Interactive Parametric Blocks in `#answers`
 
@@ -93,7 +93,7 @@ Goal: turn the static answers from `Calculator.ts`, `unit_converter.py` and `tim
 
 ## 2. Tier 2 — Multi-Chapter "Overview" in `AiAnswer.ts` (browser-private)
 
-Goal: optional "Detailed overview" mode on the `full` tier (`gemma-4-E2B-it-ONNX`, WebGPU) that fans out sub-queries to the same YASE instance and renders chapters with citations/media. Keep `basic`/phones on the current 2–4 sentence mode.
+Goal: optional "Detailed overview" mode on the `full` tier (`gemma-4-E2B-it-ONNX`, WebGPU) that fans out sub-queries to the same YASE instance and renders chapters with citations/media. Keep `basic`/phones on the current 2–4 sentence mode (the `basic` tier is to be replaced after the eval, see gate below).
 
 ### 2.1 Current constraints (from code)
 
@@ -111,7 +111,8 @@ Goal: optional "Detailed overview" mode on the `full` tier (`gemma-4-E2B-it-ONNX
   1. generate sub-queries as a strict JSON list with a short prompt, validate JSON in main thread; on invalid — skip fan-out and use current single-pass answer;
   2. chapters rendered from Markdown subset (`## Heading`, paragraphs, `[n]` citations) with text-node-only rendering (existing `render()` never inserts HTML — keep that);
   3. cap total context to avoid prefill blowup on 2 GiB GPUs (see `maxSources`/`maxSnippet` in `models.ts`).
-- **Evaluation gate**: the `plans/ai-answer-eval.md` run on `gemma-4-E2B` decides whether structured output is viable at all. Do Step 2 only after eval passes (grounded/honest/language scores ≥ 1 avg).
+- **Evaluation gate (2026-12-26, filled in `plans/ai-answer-eval.md`)**: `full` (Gemma 4 E2B, q4f16) passes — avg grounded 1.8, cites 1.7, honest 1.7, language 2.0, speed 2.0, no garbage; generation 1.5–3.9 s on Apple M4 (load 220 s), so Tier 2 can start on `full`. `basic` (Gemma 3 1B, q4) fails every gate (grounded 0.5, honest 0.3, language 1.0; gibberish on query 2; invented facts on 1, 5, 10): replace it (candidate Qwen3-1.7B ONNX, same protocol) before shipping; do not ship `full` as the only tier. `full` failure modes Tier 2/R1 must handle: LaTeX math and stray `》` in output (strip or render without HTML), failure to refuse on junk top sources (queries 3, 10 — allow an explicit "sources insufficient" chapter), date/number hallucination (query 9 — quote dates verbatim).
+- **Retrieval note**: queries 2, 3, 7, 8 top-6 sources are dictionary/question-word pages ("что", "как", "почему"); that is retrieval, not model, and explains most weak answers — the overview fan-out should prefer add-query variants over repeating the same bad top results.
 
 ### 2.3 Tasks
 
@@ -211,7 +212,7 @@ Only for self-hosted private instances; off by default; clearly opt-in.
 |---|---|---|---|
 | 0 | Shared unit conversion refactor + structured `units`/`time_zone` answers | server answers + templates + tests | — |
 | 1 | Client interactive widgets (units, timezone, financial, BMI) + LESS + rebuilt theme | Tier 1 ready | 0 |
-| 2 | Chaptered overview: worker sub-query protocol + `overview.ts` + renderer + cache bump | Tier 2 (behind `full` + eval gate) | `plans/ai-answer-eval.md` pass |
+| 2 | Chaptered overview: worker sub-query protocol + `overview.ts` + renderer + cache bump | Tier 2 (behind `full`-only toggle) | `plans/ai-answer-eval.md`: `full` passes |
 | 3 | `yandex_gen` engine + `GenAnswer` + settings/docs/tests | Tier 3 A | — (parallel) |
 | 4 | BYOK OpenAI-compatible client provider | Tier 3 B | 2 |
 

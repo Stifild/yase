@@ -58,7 +58,9 @@ export const TIERS: Record<TierKey, Tier> = {
     dtype: "q4f16",
     size: "~3.2 GB",
     bytes: 3_200_000_000,
-    minBufferSize: 2048 * MiB
+    // WebKit caps maxBufferSize at INT_MAX rounded down to a multiple of 4
+    // (2147483644 bytes on Apple silicon), 4 bytes below 2 GiB
+    minBufferSize: 2048 * MiB - 4
   }
 };
 

@@ -1,0 +1,29 @@
+<div class="answer-widget answer-units" data-answer-widget="unit">
+  <output class="answer-widget-result answer-unit-result" aria-live="polite">{{ answer.answer }}</output>
+  {%- if answer.interactive %}
+  <div class="answer-widget-fields answer-unit-controls hide_if_nojs">
+    <label class="answer-widget-field">
+      <span class="answer-widget-label">{{ _('Value') }}</span>
+      <input class="answer-widget-input answer-unit-value" type="number" inputmode="decimal" step="any" value="{{ answer.value }}">
+    </label>
+    <label class="answer-widget-field">
+      <span class="answer-widget-label">{{ _('From') }}</span>
+      <select class="answer-widget-select answer-unit-source">
+        {%- for unit in answer.units -%}
+          <option value="{{ unit.symbol }}" data-factor="{{ unit.factor }}" data-offset="{{ unit.offset }}"
+            {%- if unit.symbol == answer.source %} selected{% endif %}>{{ unit.symbol }}</option>
+        {%- endfor -%}
+      </select>
+    </label>
+    <label class="answer-widget-field">
+      <span class="answer-widget-label">{{ _('To') }}</span>
+      <select class="answer-widget-select answer-unit-target">
+        {%- for unit in answer.units -%}
+          <option value="{{ unit.symbol }}" data-factor="{{ unit.factor }}" data-offset="{{ unit.offset }}"
+            {%- if unit.symbol == answer.target %} selected{% endif %}>{{ unit.symbol }}</option>
+        {%- endfor -%}
+      </select>
+    </label>
+  </div>
+  {%- endif %}
+</div>

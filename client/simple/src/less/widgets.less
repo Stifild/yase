@@ -1,0 +1,100 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+// Interactive answer widgets (unit converter, time zone, finance, BMI/calories).
+// They live in the mint `#answers` block: use the block's text colour for ink
+// and `--nb-track` for hairlines, like `.ai-answer` does.
+#answers .answer-widget {
+  --color-result-border: var(--nb-track);
+  display: flex;
+  flex-direction: column;
+  gap: 0.6rem;
+  padding-left: 0.9rem;
+  border-left: 3px solid var(--color-nb-fill-font);
+
+  .answer-widget-result {
+    font-weight: 600;
+    overflow-wrap: anywhere;
+  }
+
+  .answer-widget-fields {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem 0.9rem;
+    align-items: end;
+  }
+
+  .answer-widget-field {
+    display: flex;
+    flex-direction: column;
+    gap: 0.2rem;
+    min-width: 8rem;
+    font-size: 0.9em;
+  }
+
+  .answer-widget-label {
+    opacity: 0.75;
+  }
+
+  .answer-widget-input,
+  .answer-widget-select {
+    box-sizing: border-box;
+    height: 2.2rem;
+    margin: 0;
+    padding: 0.25rem 0.5rem !important;
+    color: var(--color-nb-fill-font);
+    background-color: var(--color-nb-fill);
+    border: 2px solid var(--color-nb-fill-font);
+    border-radius: 10px;
+    font-size: 0.95rem;
+  }
+
+  // `toolkit.less` forces an arrow image on selects; keep the select readable
+  // on the mint fill instead of the translucent toolkit background.
+  .answer-widget-select {
+    appearance: auto;
+    border-right-width: 2px;
+    background-image: none;
+    padding-right: 0.75rem !important;
+  }
+
+  .answer-widget-range-field {
+    flex: 1 1 14rem;
+    display: grid;
+    grid-template-columns: 1fr auto;
+    align-items: center;
+    column-gap: 0.5rem;
+  }
+
+  .answer-widget-range {
+    grid-column: 1 / -1;
+    width: 100%;
+    accent-color: var(--color-btn-background);
+  }
+
+  .answer-widget-range-value {
+    font-variant-numeric: tabular-nums;
+    font-weight: 600;
+  }
+}
+
+@media screen and (max-width: @phone) {
+  #answers .answer-widget {
+    padding-left: 0.7rem;
+
+    .answer-widget-fields {
+      flex-direction: column;
+      align-items: stretch;
+    }
+
+    .answer-widget-field {
+      min-width: 0;
+    }
+
+    // 16px keeps iOS from zooming on focus
+    .answer-widget-input,
+    .answer-widget-select {
+      font-size: 16px;
+      min-height: 2.75rem;
+    }
+  }
+}

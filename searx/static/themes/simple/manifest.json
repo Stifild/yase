@@ -1,4 +1,11 @@
 {
+  "_BRG4jMCx.min.js": {
+    "file": "chunk/BRG4jMCx.min.js",
+    "name": "dom",
+    "imports": [
+      "src/js/index.ts"
+    ]
+  },
   "_BuurKv-k.min.js": {
     "file": "chunk/BuurKv-k.min.js",
     "name": "plugin"
@@ -70,13 +77,14 @@
     ]
   },
   "src/js/main/results.ts": {
-    "file": "chunk/DT2OB9zd.min.js",
+    "file": "chunk/RUbYRmpG.min.js",
     "name": "results",
     "src": "src/js/main/results.ts",
     "isDynamicEntry": true,
     "imports": [
       "src/js/index.ts",
-      "_DK4yUVpy.min.js"
+      "_DK4yUVpy.min.js",
+      "_BRG4jMCx.min.js"
     ]
   },
   "src/js/main/search.ts": {
@@ -111,12 +119,13 @@
     ]
   },
   "src/js/plugin/Calculator.ts": {
-    "file": "chunk/D5yEQOKr.min.js",
+    "file": "chunk/GPyCF5ob.min.js",
     "name": "calculator",
     "src": "src/js/plugin/Calculator.ts",
     "isDynamicEntry": true,
     "imports": [
       "_BuurKv-k.min.js",
+      "_BRG4jMCx.min.js",
       "_DcK-mo-Y.min.js",
       "_CY6dPoBI.min.js"
     ]

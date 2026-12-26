@@ -17,37 +17,26 @@ import {
   type Tier,
   type TierKey
 } from "./ai-answer/models.ts";
-import type { ChatMessage, WorkerRequest, WorkerResponse } from "./ai-answer/worker.ts";
-
-type Source = {
-  title: string;
-  url: string;
-  content: string;
-};
+import { fanOut } from "./ai-answer/overview.ts";
+import {
+  buildChapterMessages,
+  buildShortMessages,
+  cleanModelText,
+  parseSubQueries
+} from "./ai-answer/prompt.ts";
+import { OPEN_CITATION, renderChapters, renderShort, renderSources } from "./ai-answer/render.ts";
+import { collectPageSources, type Source } from "./ai-answer/source.ts";
+import type { WorkerRequest, WorkerResponse } from "./ai-answer/worker.ts";
 
 type Prepared = {
   support: Support;
   sources: Source[];
 };
 
-// small models sometimes append a refusal after a perfectly good answer
-const TRAILING_REFUSAL = /\s*The sources do not contain a clear[^.]*\.?\s*$/i;
-const MIN_ANSWER = 80;
-
 // A small model sometimes loses the chat format and starts echoing the prompt
 // ("Answer in Russian: ...", "Query:", "Sources:") followed by a garbled second
 // copy of the answer. Everything from the first such marker on is dropped.
 const PROMPT_ECHO = /\s*(?:Answer in\b|Query:|Sources:)/i;
-
-// "[1]" and also groups such as "[1, 2]" or "[1; 3]"
-const CITATION_SPLIT = /(\[\d+(?:\s*[,;]\s*\d+)*\])/;
-const CITATION = /^\[(\d+(?:\s*[,;]\s*\d+)*)\]$/;
-const NOT_DIGITS = /\D+/;
-const CITATION_GLOBAL = /\[(\d+(?:\s*[,;]\s*\d+)*)\]/g;
-const WWW_PREFIX = /^www\./;
-
-// a citation still being streamed, e.g. "[1" or "[1, "
-const OPEN_CITATION = /\[[\d\s,;]*$/;
 
 let greeted = false;
 
@@ -76,22 +65,14 @@ const PATIENCE_EVERY = 7;
 
 const ANSWER_42 = /\b42\b|смысл жизни|meaning of life/i;
 
-const CYRILLIC = /\p{Script=Cyrillic}/u;
-
 // seconds the phone confirm button stays locked
 const CONFIRM_DELAY = 4;
 
-const MAX_SOURCES = 6;
-const MAX_SNIPPET = 400;
+// the overview is much longer than the short answer; Gemma 4 is fast enough
+const OVERVIEW_MAX_TOKENS = 900;
 
-const SYSTEM_PROMPT =
-  "You answer search queries using ONLY the numbered sources provided by the user. " +
-  "Write a short, factual answer (2-4 sentences) in the language requested at the end of the user message. " +
-  "Cite a source right after the claim it supports, as [1] or [2]; use only numbers that exist. " +
-  "Never list, quote or repeat the sources or their titles, and do not add a closing summary. " +
-  "Do not use outside knowledge. " +
-  "If the sources do not clearly answer the query, reply only with: " +
-  '"The sources do not contain a clear answer." (translated into the requested language).';
+// sub-query fan-out across the same instance is bounded in time
+const FANOUT_TIMEOUT_MS = 20_000;
 
 const t = (key: string, fallback: string): string => settings.translations?.[key] ?? fallback;
 
@@ -151,7 +132,7 @@ export default class AiAnswer extends Plugin {
   }
 
   protected async run(): Promise<Prepared | undefined> {
-    const sources = AiAnswer.collectSources();
+    const sources = collectPageSources();
     if (sources.length === 0) return;
 
     const support = await detectSupport();
@@ -201,21 +182,22 @@ export default class AiAnswer extends Plugin {
     badge.className = "ai-answer-badge";
     badge.title = "Runs on your GPU. Your fans may disagree.";
 
-    const start = (key: TierKey): void => {
+    const start = (key: TierKey, overview = false): void => {
       badge.textContent = labels[key];
       if (!badge.isConnected) header.append(badge);
 
-      AiAnswer.generate(body, TIERS[key], sources);
+      AiAnswer.generate(body, TIERS[key], sources, 0, overview);
     };
 
     // the same query with the same results was answered recently: show that, no model needed
-    const cached = loadAnswer(AiAnswer.currentKey(sources));
+    const cached = AiAnswer.pickCached(sources);
     if (cached) {
       badge.textContent = labels[cached.tier];
       header.append(badge);
 
       const again = support[cached.tier] ? cached.tier : (pickTier(support) ?? cached.tier);
-      AiAnswer.showCached(body, cached, sources, () => start(again));
+      const cachedOverview = cached.mode === "overview" && again === "full";
+      AiAnswer.showCached(body, cached, sources, () => start(again, cachedOverview));
       card.append(header, body);
       appendAnswerElement(card);
       return;
@@ -346,16 +328,36 @@ export default class AiAnswer extends Plugin {
         updateHint();
       });
 
+      // full tier only: the multi-chapter overview reads several sub-query
+      // result sets, so it is not offered on the compact model or phones
+      const overviewLabel = document.createElement("label");
+      overviewLabel.className = "ai-answer-overview";
+      const overview = document.createElement("input");
+      overview.type = "checkbox";
+      overviewLabel.append(
+        overview,
+        t("ai_answer_overview", "Detailed overview (several chapters, longer)")
+      );
+
+      const updateOverview = (): void => {
+        overviewLabel.hidden = isMobile() || select.value !== "full" || !support.full;
+        if (overviewLabel.hidden) overview.checked = false;
+      };
+      select.addEventListener("change", updateOverview);
+      updateOverview();
+
       const controls = document.createElement("div");
       controls.className = "ai-answer-controls";
       controls.append(button, select);
-      setup.append(controls, hint);
+      setup.append(controls, overviewLabel, hint);
 
       button.addEventListener(
         "click",
         () => {
+          const key = select.value as TierKey;
+          const useOverview = key === "full" && overview.checked && support.full;
           setup.remove();
-          start(select.value as TierKey);
+          start(key, useOverview);
         },
         { once: true }
       );
@@ -398,11 +400,21 @@ export default class AiAnswer extends Plugin {
   }
 
   /** Cache key of the current query with the current list of sources. */
-  private static currentKey(sources: Source[]): string {
+  private static currentKey(sources: Source[], mode: "short" | "overview" = "short"): string {
     return cacheKey(
       getElement<HTMLInputElement>("q").value,
-      sources.map((s) => s.url)
+      sources.map((s) => s.url),
+      mode
     );
+  }
+
+  /** The freshest cached answer for the query: short or overview. */
+  private static pickCached(sources: Source[]): CachedAnswer | undefined {
+    const short = loadAnswer(AiAnswer.currentKey(sources));
+    const overview = loadAnswer(AiAnswer.currentKey(sources, "overview"));
+    if (!short) return overview;
+    if (!overview) return short;
+    return short.at >= overview.at ? short : overview;
   }
 
   private static disclaimer(tier: Tier): HTMLElement {
@@ -427,72 +439,76 @@ export default class AiAnswer extends Plugin {
     return button;
   }
 
+  private static hint(text: string): HTMLElement {
+    const hint = document.createElement("small");
+    hint.className = "ai-answer-hint";
+    hint.textContent = text;
+    return hint;
+  }
+
   /** Shows a saved answer instead of running the model. */
   private static showCached(body: HTMLElement, entry: CachedAnswer, sources: Source[], regenerate: () => void): void {
     body.replaceChildren();
     body.dataset.state = "done";
 
-    const output = document.createElement("p");
+    const overview = entry.mode === "overview";
+    const shownSources = overview && entry.sources ? entry.sources : sources;
+
+    const output = document.createElement("div");
     output.className = "ai-answer-text";
-    AiAnswer.render(output, entry.text, sources);
+    if (overview) renderChapters(output, entry.text, shownSources);
+    else renderShort(output, entry.text, shownSources);
+
+    if (overview) {
+      const toc = AiAnswer.toc(output);
+      if (toc) body.append(toc);
+    }
 
     const footer = document.createElement("div");
     footer.className = "ai-answer-footer";
-    AiAnswer.renderSources(footer, output.textContent ?? "", sources);
+    renderSources(footer, entry.text, shownSources);
 
     const minutes = Math.max(0, Math.round((Date.now() - entry.at) / 60_000));
     const format = new Intl.RelativeTimeFormat(document.documentElement.lang || undefined, { numeric: "auto" });
     const age = minutes < 60 ? format.format(-minutes, "minute") : format.format(-Math.round(minutes / 60), "hour");
 
-    const saved = document.createElement("small");
-    saved.className = "ai-answer-hint";
-    saved.textContent = `${t("ai_answer_cached", "Saved in this browser")} · ${age}`;
+    const saved = AiAnswer.hint(`${t("ai_answer_cached", "Saved in this browser")} · ${age}`);
 
     footer.append(AiAnswer.disclaimer(TIERS[entry.tier]), saved, AiAnswer.regenerateButton(regenerate));
     body.append(output, footer);
   }
 
-  private static collectSources(): Source[] {
-    const articles = document.querySelectorAll<HTMLElement>("#urls article.result");
-    const sources: Source[] = [];
+  /** Mini table of contents for a rendered overview: one link per `##` chapter. */
+  private static toc(output: HTMLElement): HTMLElement | null {
+    const headings = [...output.querySelectorAll<HTMLElement>(".ai-answer-chapter-title")].filter(
+      (heading) => heading.tagName === "H2"
+    );
+    if (headings.length < 2) return null;
 
-    for (const article of articles) {
-      const link = article.querySelector<HTMLAnchorElement>("h3 a");
-      const content = article.querySelector<HTMLElement>("p.content:not(.empty_element)");
-      if (!(link?.href && content?.textContent)) continue;
-
-      sources.push({
-        title: link.textContent?.trim() ?? "",
-        url: link.href,
-        content: content.textContent.trim().slice(0, MAX_SNIPPET)
-      });
-
-      if (sources.length === MAX_SOURCES) break;
-    }
-
-    return sources;
+    const nav = document.createElement("nav");
+    nav.className = "ai-answer-toc";
+    const list = document.createElement("ol");
+    headings.forEach((heading, i) => {
+      const id = `ai-answer-chapter-${i + 1}`;
+      heading.id = id;
+      const link = document.createElement("a");
+      link.href = `#${id}`;
+      link.textContent = heading.textContent ?? "";
+      const li = document.createElement("li");
+      li.append(link);
+      list.append(li);
+    });
+    nav.append(list);
+    return nav;
   }
 
-  private static buildMessages(allSources: Source[], tier: Tier): ChatMessage[] {
-    const sources = allSources
-      .slice(0, tier.maxSources ?? allSources.length)
-      .map((s) => ({ ...s, content: s.content.slice(0, tier.maxSnippet ?? s.content.length) }));
-    const query = getElement<HTMLInputElement>("q").value;
-    // titles are left out on purpose: small models copy them into the answer
-    const list = sources.map((s, i) => `[${i + 1}] ${s.content}`).join("\n\n");
-
-    // Decided here, not by the model: sources are often English even for a
-    // Russian (or mixed-language) query, and small models follow the sources.
-    // The instruction goes last because that is where small models obey it best.
-    const language = CYRILLIC.test(query) ? "Russian" : "the same language as the query";
-
-    return [
-      { role: "system", content: SYSTEM_PROMPT },
-      { role: "user", content: `Query: ${query}\n\nSources:\n${list}\n\nAnswer in ${language}.` }
-    ];
-  }
-
-  private static generate(body: HTMLElement, tier: Tier, sources: Source[], attempt = 0): void {
+  private static generate(
+    body: HTMLElement,
+    tier: Tier,
+    sources: Source[],
+    attempt = 0,
+    overview = false
+  ): void {
     body.replaceChildren();
     body.removeAttribute("data-state");
     body.dataset.state = "loading";
@@ -511,11 +527,20 @@ export default class AiAnswer extends Plugin {
     const fill = document.createElement("span");
     progress.append(fill);
 
-    const stepLabels = [
-      t("ai_answer_loading", "Loading the model"),
-      t("ai_answer_step_prepare", "Preparing the model"),
-      t("ai_answer_step_generate", "Generating the answer")
-    ];
+    const stepLabels = overview
+      ? [
+          t("ai_answer_loading", "Loading the model"),
+          t("ai_answer_step_plan", "Planning search queries"),
+          t("ai_answer_step_search", "Searching related results"),
+          t("ai_answer_step_generate", "Generating the answer")
+        ]
+      : [
+          t("ai_answer_loading", "Loading the model"),
+          t("ai_answer_step_prepare", "Preparing the model"),
+          t("ai_answer_step_generate", "Generating the answer")
+        ];
+    const generatingStep = overview ? 3 : 2;
+
     const steps = document.createElement("ol");
     steps.className = "ai-answer-steps";
     const labels: HTMLElement[] = [];
@@ -545,7 +570,7 @@ export default class AiAnswer extends Plugin {
 
     status.append(steps, progress);
 
-    const output = document.createElement("p");
+    const output = document.createElement("div");
     output.className = "ai-answer-text";
     output.setAttribute("aria-live", "polite");
 
@@ -565,6 +590,7 @@ export default class AiAnswer extends Plugin {
     // download tracking: see the "progress" handler
     let percent = 0;
     let downloaded = false;
+    let readySeen = false;
     let settleTimer = 0;
 
     // the old phrase floats away while the new one slides in
@@ -601,6 +627,16 @@ export default class AiAnswer extends Plugin {
     };
 
     const worker = new Worker(new URL("./ai-answer/worker.ts", import.meta.url), { type: "module" });
+    const query = getElement<HTMLInputElement>("q").value;
+
+    // overview flow: plan sub-queries -> fan out to /search?format=json ->
+    // chaptered answer over the merged sources.  Any failure falls back to the
+    // single-pass short answer.
+    let stage: "plan" | "search" | "chapters" | "short" = overview ? "plan" : "short";
+    let currentSources: Source[] = sources;
+    let fallback: string | undefined;
+    let extraSearches = 0;
+    let planText = "";
     let text = "";
 
     // Tokens arrive in uneven bursts; reveal them frame by frame instead, the
@@ -608,19 +644,104 @@ export default class AiAnswer extends Plugin {
     let shown = 0;
     let frame = 0;
     let finished = false;
+    let finalized = false;
 
-    const finish = (): void => {
+    const finalMode = (): "short" | "overview" => (overview && stage === "chapters" ? "overview" : "short");
+
+    const finalize = (): void => {
+      if (finalized) return;
+      finalized = true;
+      finished = true;
       body.dataset.state = "done";
       delete output.dataset.typing;
-      AiAnswer.renderSources(footer, output.textContent ?? "", sources);
-      footer.append(
-        disclaimer,
-        AiAnswer.regenerateButton(() => AiAnswer.generate(body, tier, sources))
-      );
+      // the plan is an internal artifact, not shown to the user
+      status.remove();
+
+      const isOverview = finalMode() === "overview";
+      const cleaned = cleanModelText(text);
+
+      if (isOverview) {
+        renderChapters(output, cleaned, currentSources);
+        const toc = AiAnswer.toc(output);
+        if (toc) output.before(toc);
+      } else {
+        renderShort(output, cleaned, currentSources);
+      }
+
+      renderSources(footer, cleaned, currentSources);
+      footer.append(disclaimer);
+      if (isOverview) {
+        footer.append(
+          AiAnswer.hint(
+            t("ai_answer_overview_used", "Additional sources: %(count)s").replace("%(count)s", String(extraSearches))
+          )
+        );
+      }
+      if (fallback) footer.append(AiAnswer.hint(fallback));
+      footer.append(AiAnswer.regenerateButton(() => AiAnswer.generate(body, tier, sources, 0, overview)));
+
       body.append(footer);
+
       if (text.trim()) {
         const tierKey = (Object.keys(TIERS) as TierKey[]).find((k) => TIERS[k] === tier);
-        if (tierKey) saveAnswer(AiAnswer.currentKey(sources), text, tierKey);
+        if (tierKey) {
+          saveAnswer(
+            AiAnswer.currentKey(sources, finalMode()),
+            cleaned,
+            tierKey,
+            finalMode(),
+            isOverview ? currentSources : undefined
+          );
+        }
+      }
+    };
+
+    const runShort = (reason?: string): void => {
+      stage = "short";
+      fallback = reason;
+      text = "";
+      shown = 0;
+      finished = false;
+      setStep(generatingStep);
+      body.dataset.state = "generating";
+      const request: WorkerRequest = {
+        type: "generate",
+        tier: tier,
+        messages: buildShortMessages(query, sources, tier.maxSources, tier.maxSnippet)
+      };
+      worker.postMessage(request);
+    };
+
+    const runSearch = async (subQueries: string[]): Promise<void> => {
+      stage = "search";
+      setStep(2);
+      const controller = new AbortController();
+      const timeout = window.setTimeout(() => controller.abort(), FANOUT_TIMEOUT_MS);
+      try {
+        const result = await fanOut(subQueries, sources, controller.signal);
+        window.clearTimeout(timeout);
+        if (result.sources.length <= sources.length) {
+          // every sub-query failed (JSON disabled, limiter, offline): fall back
+          runShort(t("ai_answer_overview_fallback", "Overview unavailable, showing a short answer"));
+          return;
+        }
+        currentSources = result.sources;
+        extraSearches = result.sources.length - sources.length;
+        stage = "chapters";
+        text = "";
+        shown = 0;
+        setStep(generatingStep);
+        body.dataset.state = "generating";
+        const request: WorkerRequest = {
+          type: "generate",
+          tier: tier,
+          messages: buildChapterMessages(query, currentSources),
+          maxNewTokens: OVERVIEW_MAX_TOKENS
+        };
+        worker.postMessage(request);
+      } catch {
+        window.clearTimeout(timeout);
+        runShort(t("ai_answer_overview_fallback", "Overview unavailable, showing a short answer"));
       }
     };
 
@@ -630,13 +751,15 @@ export default class AiAnswer extends Plugin {
       if (backlog > 0) {
         shown += Math.max(1, Math.ceil(backlog / 12));
         const visible = text.slice(0, shown);
-        AiAnswer.render(output, finished ? visible : visible.replace(OPEN_CITATION, ""), sources);
+        const cleaned = cleanModelText(finished ? visible : visible.replace(OPEN_CITATION, ""));
+        if (finalMode() === "overview") renderChapters(output, cleaned, currentSources);
+        else renderShort(output, cleaned, currentSources);
         output.dataset.typing = "";
         frame = requestAnimationFrame(pump);
       } else {
         // caught up: the caret blinks while waiting for the model
         delete output.dataset.typing;
-        if (finished) finish();
+        if (finished) finalize();
       }
     };
 
@@ -656,7 +779,11 @@ export default class AiAnswer extends Plugin {
       retry.type = "button";
       retry.className = "ai-answer-button ai-answer-retry";
       retry.textContent = RETRY_JOKES[Math.min(attempt, RETRY_JOKES.length - 1)] || t("ai_answer_retry", "Try again");
-      retry.addEventListener("click", () => AiAnswer.generate(body, tier, sources, attempt + 1), { once: true });
+      retry.addEventListener(
+        "click",
+        () => AiAnswer.generate(body, tier, sources, attempt + 1, overview),
+        { once: true }
+      );
 
       status.append(message, retry);
 
@@ -677,10 +804,7 @@ export default class AiAnswer extends Plugin {
 
       details.append(reason, fixes);
       if (raw) {
-        const technical = document.createElement("small");
-        technical.className = "ai-answer-hint";
-        technical.textContent = raw;
-        details.append(technical);
+        details.append(AiAnswer.hint(raw));
       }
       body.append(details);
     };
@@ -716,15 +840,25 @@ export default class AiAnswer extends Plugin {
           break;
         }
         case "ready": {
+          if (readySeen) break;
+          readySeen = true;
           window.clearTimeout(settleTimer);
           downloaded = true;
           if (labels[0]) labels[0].textContent = stepLabels[0] ?? "";
-          setStep(2);
-          body.dataset.state = "generating";
+          if (stage === "plan") {
+            setStep(1);
+          } else {
+            setStep(generatingStep);
+            body.dataset.state = "generating";
+          }
           break;
         }
         case "token": {
           stopWaiting();
+          if (stage === "plan") {
+            planText += message.text;
+            break;
+          }
           status.remove();
           text += message.text;
           if (text.search(PROMPT_ECHO) > 0) {
@@ -733,11 +867,22 @@ export default class AiAnswer extends Plugin {
             worker.terminate();
             finished = true;
             recordSuccess();
+            if (!frame) pump();
+            break;
           }
           if (!frame) frame = requestAnimationFrame(pump);
           break;
         }
         case "done": {
+          if (stage === "plan") {
+            const subQueries = parseSubQueries(planText, query);
+            if (subQueries.length === 0) {
+              runShort(t("ai_answer_overview_fallback", "Overview unavailable, showing a short answer"));
+            } else {
+              void runSearch(subQueries);
+            }
+            break;
+          }
           worker.terminate();
           finished = true;
           if (text.trim()) recordSuccess();
@@ -754,89 +899,16 @@ export default class AiAnswer extends Plugin {
     });
     worker.addEventListener("error", (event: ErrorEvent) => fail(event.message));
 
-    const request: WorkerRequest = { type: "generate", tier: tier, messages: AiAnswer.buildMessages(sources, tier) };
-    worker.postMessage(request);
-  }
-
-  /** Lists the sources the answer actually cites, in order of first mention. */
-  private static renderSources(target: HTMLElement, text: string, sources: Source[]): void {
-    const cited = new Set<number>();
-    for (const match of text.matchAll(CITATION_GLOBAL)) {
-      for (const number of (match[1] ?? "").split(NOT_DIGITS)) {
-        if (sources[Number(number) - 1]) cited.add(Number(number));
-      }
+    if (overview) {
+      const request: WorkerRequest = { type: "subqueries", tier: tier, query: query };
+      worker.postMessage(request);
+    } else {
+      const request: WorkerRequest = {
+        type: "generate",
+        tier: tier,
+        messages: buildShortMessages(query, sources, tier.maxSources, tier.maxSnippet)
+      };
+      worker.postMessage(request);
     }
-    if (cited.size === 0) return;
-
-    const list = document.createElement("ul");
-    list.className = "ai-answer-sources";
-    list.setAttribute("aria-label", t("ai_answer_sources", "Sources"));
-
-    for (const number of cited) {
-      const source = sources[number - 1];
-      if (!source) continue;
-
-      let host = source.url;
-      try {
-        host = new URL(source.url).hostname.replace(WWW_PREFIX, "");
-      } catch {
-        // keep the raw URL
-      }
-
-      const a = document.createElement("a");
-      a.href = source.url;
-      a.title = source.title;
-      a.rel = "noopener noreferrer";
-      a.textContent = `[${number}] ${host}`;
-
-      const li = document.createElement("li");
-      li.append(a);
-      list.append(li);
-    }
-
-    target.append(list);
-  }
-
-  /**
-   * Renders model output as text nodes (never as HTML), turning `[n]`
-   * markers into links to the matching source.
-   */
-  private static render(target: HTMLElement, text: string, sources: Source[]): void {
-    const nodes: (Node | string)[] = [];
-
-    const trimmed = text.replace(TRAILING_REFUSAL, "");
-    // a refusal on its own is the answer; only strip it after real content
-    const shown = trimmed.length >= MIN_ANSWER ? trimmed : text;
-
-    for (const part of shown.split(CITATION_SPLIT)) {
-      const match = CITATION.exec(part);
-      if (!match?.[1]) {
-        nodes.push(part);
-        continue;
-      }
-
-      // one link per number; numbers of nonexistent sources are made up by
-      // the model and dropped, and so is a citation left without any
-      const links: HTMLAnchorElement[] = [];
-      for (const number of match[1].split(NOT_DIGITS)) {
-        const source = sources[Number(number) - 1];
-        if (!source) continue;
-
-        const a = document.createElement("a");
-        a.href = source.url;
-        a.title = source.title;
-        a.rel = "noopener noreferrer";
-        a.className = "ai-answer-cite";
-        a.textContent = `[${number}]`;
-        links.push(a);
-      }
-
-      links.forEach((link, i) => {
-        if (i > 0) nodes.push(", ");
-        nodes.push(link);
-      });
-    }
-
-    target.replaceChildren(...nodes);
   }
 }

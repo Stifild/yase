@@ -7,11 +7,24 @@ import type { TierKey } from "./models.ts";
  * browser: nothing is sent to the server.
  */
 
+export type AnswerMode = "short" | "overview";
+
+/** A source the answer cited; stored so a cached overview renders standalone. */
+export type CachedSource = {
+  title: string;
+  url: string;
+  content: string;
+};
+
 export type CachedAnswer = {
   key: string;
   /** raw model output, rendered again on every show */
   text: string;
   tier: TierKey;
+  /** "overview" answers have chapter markdown and their own source list */
+  mode?: AnswerMode;
+  /** source list of an overview answer, in citation order */
+  sources?: CachedSource[];
   /** ms since epoch */
   at: number;
 };
@@ -34,19 +47,31 @@ const hash = (input: string): string => {
 
 /**
  * The answer cites sources by number, so it is only valid for the same query
- * *and* the same list of sources in the same order.
+ * *and* the same list of sources in the same order.  Overview answers are
+ * keyed on the query and the page sources only (the fan-out sources are part
+ * of the answer and are cached with it).
  */
-export const cacheKey = (query: string, urls: string[]): string =>
-  hash(`${query.trim().toLowerCase()}\n${urls.join("\n")}`);
+export const cacheKey = (query: string, urls: string[], mode: AnswerMode = "short"): string =>
+  hash(`${mode}\n${query.trim().toLowerCase()}\n${urls.join("\n")}`);
+
+const isSource = (value: unknown): value is CachedSource => {
+  if (typeof value !== "object" || value === null) return false;
+  const source = value as Record<string, unknown>;
+  return typeof source.url === "string" && typeof source.title === "string" && typeof source.content === "string";
+};
 
 const isEntry = (value: unknown): value is CachedAnswer => {
   if (typeof value !== "object" || value === null) return false;
   const entry = value as Record<string, unknown>;
+  const modeOk = entry.mode === undefined || entry.mode === "short" || entry.mode === "overview";
+  const sourcesOk = entry.sources === undefined || (Array.isArray(entry.sources) && entry.sources.every(isSource));
   return (
     typeof entry.key === "string" &&
     typeof entry.text === "string" &&
     (entry.tier === "basic" || entry.tier === "full") &&
-    typeof entry.at === "number"
+    typeof entry.at === "number" &&
+    modeOk &&
+    sourcesOk
   );
 };
 
@@ -65,8 +90,16 @@ const read = (): CachedAnswer[] => {
 export const loadAnswer = (key: string): CachedAnswer | undefined => read().find((entry) => entry.key === key);
 
 /** Stores an answer; the oldest ones beyond the limit are dropped. */
-export const saveAnswer = (key: string, text: string, tier: TierKey): void => {
-  const entries = [{ key: key, text: text, tier: tier, at: Date.now() }, ...read().filter((e) => e.key !== key)];
+export const saveAnswer = (
+  key: string,
+  text: string,
+  tier: TierKey,
+  mode: AnswerMode = "short",
+  sources?: CachedSource[]
+): void => {
+  const entry: CachedAnswer = { key: key, text: text, tier: tier, mode: mode, at: Date.now() };
+  if (mode === "overview" && sources) entry.sources = sources;
+  const entries = [entry, ...read().filter((e) => e.key !== key)];
   try {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(entries.slice(0, MAX_ENTRIES)));
   } catch {

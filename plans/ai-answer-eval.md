@@ -86,3 +86,20 @@ The harness was local only (not in the repo):
 - `eval.html`: loads `@huggingface/transformers@4.3.0` from jsDelivr, calls `pipeline("text-generation", TIER.model, {device: "webgpu", dtype})`, builds the plugin's `SYSTEM_PROMPT` messages and generates with the plugin params.
 - run: headless Chrome `--headless=new --enable-unsafe-webgpu --user-data-dir=... url`, e.g. `http://127.0.0.1:8765/?tier=full` (pass `&q=N` for one query).
 - raw outputs: `result-basic.json`, `result-full.json` (session artifacts).
+
+## Tier 2 overview benchmark (to fill by hand)
+
+Run the full tier with the "Detailed overview" checkbox in Yase (WebGPU
+machine), once per query. Fill: valid plan (JSON sub-query list parsed),
+number of sub-queries that found sources, whether `/search?format=json`
+answered (403/429 -> expected fallback), groundedness/honesty per chapter,
+LaTeX/stray markup, time (plan + search + chapters).
+
+| # | Query | plan valid | sub-queries ok | fallback | grounded | honest | clean text | time |
+|---|-------|------------|----------------|----------|----------|--------|------------|------|
+| 1 | как выбрать породу собаки | | | | | | | |
+| 2 | как стать пилотом | | | | | | | |
+| 3 | достопримечательности России в стиле Ghibli | | | | | | | |
+| 4 | чем отличается TCP от UDP | | | | | | | |
+| 5 | погода в Казани завтра | | | | | | | |
+| 6 | asdfgh qwerty zxcv | | | | | | | |
